@@ -2,6 +2,8 @@
 
 A two-line statusline plugin for Claude Code that shows everything you need at a glance.
 
+![statusline screenshot](image.png)
+
 ## What it shows
 
 **Line 1** - Identity and context:
