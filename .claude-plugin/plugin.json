@@ -1,0 +1,16 @@
+{
+  "name": "claude-code-statusline-alansauce",
+  "description": "Two-line statusline for Claude Code showing context usage, API rate limits, session time, git status, and config counts. Works on macOS, Linux, and Windows (Git Bash/WSL).",
+  "version": "0.1.0",
+  "author": {
+    "name": "Alan Guo"
+  },
+  "keywords": [
+    "statusline",
+    "monitoring",
+    "context",
+    "usage",
+    "git",
+    "hud"
+  ]
+}

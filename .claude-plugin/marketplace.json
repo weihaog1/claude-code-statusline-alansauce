@@ -1,0 +1,22 @@
+{
+  "name": "claude-code-statusline-alansauce",
+  "owner": {
+    "name": "Alan Guo"
+  },
+  "plugins": [
+    {
+      "name": "claude-code-statusline-alansauce",
+      "source": "./",
+      "description": "Two-line statusline with context usage, API rate limits, session time, git status, and config counts.",
+      "category": "monitoring",
+      "tags": [
+        "statusline",
+        "monitoring",
+        "context",
+        "usage",
+        "git",
+        "hud"
+      ]
+    }
+  ]
+}
