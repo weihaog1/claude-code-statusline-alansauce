@@ -6,17 +6,55 @@ A two-line statusline plugin for Claude Code that shows everything you need at a
 
 ## What it shows
 
-**Line 1** - Identity and context:
-- Username and working directory
-- Active model name
-- Context window usage (percentage and token counts)
-- CLAUDE.md file count, Rules count, MCP server count, Hooks count
+The statusline renders two lines below your Claude Code input. Here is a breakdown of every component:
 
-**Line 2** - Usage and environment:
-- 5-hour API usage with reset countdown (Pro/Max/Team)
-- Weekly API usage with reset countdown (Pro/Max/Team)
-- Session duration
-- Git branch and file status (staged, modified, untracked)
+### Line 1 - Identity, Context, and Config
+
+```
+alanguo:/Users/alanguo/Codin/Tools [Opus 4.6] ctx:29% 60k/200k | 1 CLAUDE.md | 3 Rules | 0 MCPs | 1 Hooks
+```
+
+| Component | Example | Description |
+|-----------|---------|-------------|
+| **User** | `alanguo` | Your system username, pulled from `$USER`. Displayed in bold cyan. |
+| **Working directory** | `:/Users/alanguo/Codin/Tools` | The full path of the project Claude Code is operating in. |
+| **Model** | `[Opus 4.6]` | The active Claude model for the current session (e.g., Opus 4.6, Sonnet 4.6, Haiku 4.5). Displayed in yellow brackets. |
+| **Context usage %** | `ctx:29%` | How much of the context window has been consumed. Color-coded: green (<50%), yellow (50-79%), red (80%+). Uses the native `used_percentage` value from Claude Code for accuracy. |
+| **Context tokens** | `60k/200k` | Current token count vs. total context window size. Tokens include input, output, cache creation, and cache read tokens combined. Values are rounded up to the nearest thousand. |
+| **CLAUDE.md count** | `1 CLAUDE.md` | Number of CLAUDE.md files detected across all scopes: `~/.claude/CLAUDE.md` (global), `./CLAUDE.md`, `./CLAUDE.local.md`, `./.claude/CLAUDE.md`, `./.claude/CLAUDE.local.md` (project). |
+| **Rules count** | `3 Rules` | Total number of `.md` files in `~/.claude/rules/` (global) and `./.claude/rules/` (project). These are the rule files Claude Code loads into context. |
+| **MCPs count** | `0 MCPs` | Number of MCP servers configured. Counts keys in `mcpServers` from both `~/.claude/settings.json` (global) and `./.mcp.json` (project). |
+| **Hooks count** | `1 Hooks` | Number of hook event types configured. Counts keys in `hooks` from `~/.claude/settings.json` (global), `./.claude/settings.json` (project), and `./.claude/settings.local.json` (local). |
+
+### Line 2 - Usage Limits, Session, and Git
+
+```
+5hr: 34% (resets 3h 14m) | weekly: 31% (resets 4d 22h) | Session:0m0s | (main) [Edited:36]
+```
+
+| Component | Example | Description |
+|-----------|---------|-------------|
+| **5-hour usage** | `5hr: 34% (resets 3h 14m)` | Your current 5-hour rolling rate limit utilization as a percentage. Fetched live from the Anthropic OAuth API (`/api/oauth/usage`). The countdown shows time until this window resets. Displayed in blue. Shows "N/A" for API key users. |
+| **Weekly usage** | `weekly: 31% (resets 4d 22h)` | Your 7-day rolling rate limit utilization. Same API source as above. The countdown shows days and hours until reset. Displayed in magenta. Shows "N/A" for API key users. |
+| **Session duration** | `Session:0m0s` | How long the current Claude Code session has been running. Uses `total_duration_ms` from Claude Code's stdin data when available. Falls back to calculating elapsed time from the transcript file's creation timestamp. Format: `Xh Ym` for sessions over an hour, `XmYs` for shorter sessions. Displayed in green. |
+| **Git branch** | `(main)` | The current git branch name. Shows "detached" if in detached HEAD state, or "(not a git repo)" if the working directory is not a git repository. Displayed in yellow. |
+| **Git file status** | `[Edited:36]` | File change counts in the working tree. **Committed:N** = files staged in the index (ready to commit). **Staged:N** = files modified but not yet staged. **Edited:N** = untracked files not yet added to git. Only categories with non-zero counts are shown. Uses `--no-optional-locks` to avoid interfering with other git processes. |
+
+### Color Coding
+
+The statusline uses ANSI colors to make scanning fast:
+
+| Color | Used for |
+|-------|----------|
+| Bold cyan | Username |
+| Cyan | Working directory |
+| Yellow | Model name, git branch |
+| Green | Context usage under 50%, session duration |
+| Yellow | Context usage 50-79% |
+| Bold red | Context usage 80%+ (warning) |
+| Blue | 5-hour usage |
+| Magenta | Weekly usage |
+| Dim | Separators and config count labels |
 
 ## Installation
 
