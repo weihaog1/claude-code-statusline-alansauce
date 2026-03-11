@@ -1,6 +1,6 @@
 #!/bin/bash
 # claude-code-statusline-alansauce
-# Two-line statusline for Claude Code
+# Four-line statusline for Claude Code
 # Works on macOS, Linux, and Windows (Git Bash / WSL)
 
 read -r input
@@ -30,6 +30,12 @@ model_name=$(echo "$input" | jq -r '.model.display_name // .model.id // "Unknown
 # Expand ~ to $HOME
 if [[ "$cwd" == "~"* ]]; then
   cwd="${HOME}${cwd:1}"
+fi
+
+# Shortened display path (replace $HOME with ~)
+display_cwd="$cwd"
+if [[ "$display_cwd" == "$HOME"* ]]; then
+  display_cwd="~${display_cwd#$HOME}"
 fi
 
 # --- Session time ---
@@ -297,10 +303,18 @@ if [[ -n "$cwd" && -f "$cwd/.claude/settings.local.json" ]]; then
   hooks_count=$((hooks_count + local_hooks))
 fi
 
-config_info=" ${SEP} ${DIM}${claude_md_count} CLAUDE.md${RESET} ${SEP} ${DIM}${rules_count} Rules${RESET} ${SEP} ${DIM}${mcp_count} MCPs${RESET} ${SEP} ${DIM}${hooks_count} Hooks${RESET}"
+# --- Output (4 lines to avoid truncation on narrow terminals) ---
 
-# --- Output ---
-line1="${BR_CYAN}${BOLD}${user}${RESET}${DIM}:${RESET}${CYAN}${cwd}${RESET} ${BR_YELLOW}[${model_name}]${RESET} ${ctx_color}ctx:${context_pct}% ${current_tokens_k}/${context_window_k}${RESET}${config_info}"
-line2="${BR_BLUE}${usage_5hr}${RESET} ${SEP} ${BR_MAGENTA}${usage_weekly}${RESET} ${SEP} ${BR_GREEN}Session:${session_time}${RESET} ${SEP} ${BR_YELLOW}${git_info}${RESET}"
+# Line 1: user:path [model] ctx
+line1="${BR_CYAN}${BOLD}${user}${RESET}${DIM}:${RESET}${CYAN}${display_cwd}${RESET} ${BR_YELLOW}[${model_name}]${RESET} ${ctx_color}ctx:${context_pct}% ${current_tokens_k}/${context_window_k}${RESET}"
 
-printf "%b\n%b\n" "$line1" "$line2"
+# Line 2: config counts
+line2="${DIM}${claude_md_count} CLAUDE.md${RESET} ${SEP} ${DIM}${rules_count} Rules${RESET} ${SEP} ${DIM}${mcp_count} MCPs${RESET} ${SEP} ${DIM}${hooks_count} Hooks${RESET}"
+
+# Line 3: usage limits
+line3="${BR_BLUE}${usage_5hr}${RESET} ${SEP} ${BR_MAGENTA}${usage_weekly}${RESET}"
+
+# Line 4: session | git
+line4="${BR_GREEN}Session:${session_time}${RESET} ${SEP} ${BR_YELLOW}${git_info}${RESET}"
+
+printf "%b\n%b\n%b\n%b\n" "$line1" "$line2" "$line3" "$line4"
