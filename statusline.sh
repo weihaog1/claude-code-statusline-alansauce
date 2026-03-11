@@ -1,6 +1,6 @@
 #!/bin/bash
 # claude-code-statusline-alansauce
-# Four-line statusline for Claude Code
+# Adaptive statusline for Claude Code (2 or 4 lines based on terminal width)
 # Works on macOS, Linux, and Windows (Git Bash / WSL)
 
 read -r input
@@ -303,18 +303,24 @@ if [[ -n "$cwd" && -f "$cwd/.claude/settings.local.json" ]]; then
   hooks_count=$((hooks_count + local_hooks))
 fi
 
-# --- Output (4 lines to avoid truncation on narrow terminals) ---
+# --- Dynamic layout based on terminal width ---
+term_width=${COLUMNS:-$(tput cols 2>/dev/null || echo 120)}
 
-# Line 1: user:path [model] ctx
-line1="${BR_CYAN}${BOLD}${user}${RESET}${DIM}:${RESET}${CYAN}${display_cwd}${RESET} ${BR_YELLOW}[${model_name}]${RESET} ${ctx_color}ctx:${context_pct}% ${current_tokens_k}/${context_window_k}${RESET}"
+# Measure plain-text width of the 2-line layout (no ANSI codes)
+plain_l1="${user}:${display_cwd} [${model_name}] ctx:${context_pct}% ${current_tokens_k}/${context_window_k} | ${claude_md_count} CLAUDE.md | ${rules_count} Rules | ${mcp_count} MCPs | ${hooks_count} Hooks"
+plain_l2="${usage_5hr} | ${usage_weekly} | Session:${session_time} | ${git_info}"
 
-# Line 2: config counts
-line2="${DIM}${claude_md_count} CLAUDE.md${RESET} ${SEP} ${DIM}${rules_count} Rules${RESET} ${SEP} ${DIM}${mcp_count} MCPs${RESET} ${SEP} ${DIM}${hooks_count} Hooks${RESET}"
-
-# Line 3: usage limits
-line3="${BR_BLUE}${usage_5hr}${RESET} ${SEP} ${BR_MAGENTA}${usage_weekly}${RESET}"
-
-# Line 4: session | git
-line4="${BR_GREEN}Session:${session_time}${RESET} ${SEP} ${BR_YELLOW}${git_info}${RESET}"
-
-printf "%b\n%b\n%b\n%b\n" "$line1" "$line2" "$line3" "$line4"
+if [[ ${#plain_l1} -le $term_width && ${#plain_l2} -le $term_width ]]; then
+  # 2-line compact layout (wide terminal)
+  config_info=" ${SEP} ${DIM}${claude_md_count} CLAUDE.md${RESET} ${SEP} ${DIM}${rules_count} Rules${RESET} ${SEP} ${DIM}${mcp_count} MCPs${RESET} ${SEP} ${DIM}${hooks_count} Hooks${RESET}"
+  line1="${BR_CYAN}${BOLD}${user}${RESET}${DIM}:${RESET}${CYAN}${display_cwd}${RESET} ${BR_YELLOW}[${model_name}]${RESET} ${ctx_color}ctx:${context_pct}% ${current_tokens_k}/${context_window_k}${RESET}${config_info}"
+  line2="${BR_BLUE}${usage_5hr}${RESET} ${SEP} ${BR_MAGENTA}${usage_weekly}${RESET} ${SEP} ${BR_GREEN}Session:${session_time}${RESET} ${SEP} ${BR_YELLOW}${git_info}${RESET}"
+  printf "%b\n%b\n" "$line1" "$line2"
+else
+  # 4-line expanded layout (narrow terminal)
+  line1="${BR_CYAN}${BOLD}${user}${RESET}${DIM}:${RESET}${CYAN}${display_cwd}${RESET} ${BR_YELLOW}[${model_name}]${RESET} ${ctx_color}ctx:${context_pct}% ${current_tokens_k}/${context_window_k}${RESET}"
+  line2="${DIM}${claude_md_count} CLAUDE.md${RESET} ${SEP} ${DIM}${rules_count} Rules${RESET} ${SEP} ${DIM}${mcp_count} MCPs${RESET} ${SEP} ${DIM}${hooks_count} Hooks${RESET}"
+  line3="${BR_BLUE}${usage_5hr}${RESET} ${SEP} ${BR_MAGENTA}${usage_weekly}${RESET}"
+  line4="${BR_GREEN}Session:${session_time}${RESET} ${SEP} ${BR_YELLOW}${git_info}${RESET}"
+  printf "%b\n%b\n%b\n%b\n" "$line1" "$line2" "$line3" "$line4"
+fi
