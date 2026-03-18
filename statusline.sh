@@ -1,22 +1,13 @@
 #!/bin/bash
-# claude-code-statusline-alansauce
-# Adaptive statusline for Claude Code (2 or 4 lines based on terminal width)
-# Works on macOS, Linux, and Windows (Git Bash / WSL)
+# Claude Code status line script
+# Receives JSON via stdin, outputs formatted status line with colors
 
 read -r input
-
-# Detect platform
-OS="$(uname -s)"
-case "$OS" in
-  Darwin*)  PLATFORM="macos" ;;
-  Linux*)   PLATFORM="linux" ;;
-  MINGW*|MSYS*|CYGWIN*) PLATFORM="windows" ;;
-  *)        PLATFORM="linux" ;;
-esac
 
 # Parse JSON fields using jq
 user="${USER:-$(whoami)}"
 cwd=$(echo "$input" | jq -r '.cwd // .workspace.current_dir // ""')
+# Use current_usage for actual context window, fall back to total if not available
 current_input=$(echo "$input" | jq -r '.context_window.current_usage.input_tokens // 0')
 current_output=$(echo "$input" | jq -r '.context_window.current_usage.output_tokens // 0')
 cache_creation=$(echo "$input" | jq -r '.context_window.current_usage.cache_creation_input_tokens // 0')
@@ -27,7 +18,7 @@ session_id=$(echo "$input" | jq -r '.session_id // ""')
 total_duration_ms=$(echo "$input" | jq -r '.cost.total_duration_ms // 0')
 model_name=$(echo "$input" | jq -r '.model.display_name // .model.id // "Unknown"')
 
-# Expand ~ to $HOME
+# Replace ~ with $HOME for full path
 if [[ "$cwd" == "~"* ]]; then
   cwd="${HOME}${cwd:1}"
 fi
@@ -38,7 +29,7 @@ if [[ "$display_cwd" == "$HOME"* ]]; then
   display_cwd="~${display_cwd#$HOME}"
 fi
 
-# --- Session time ---
+# Calculate session time from total_duration_ms or transcript file mtime
 if [[ "$total_duration_ms" -gt 0 ]]; then
   session_seconds=$((total_duration_ms / 1000))
   session_hours=$((session_seconds / 3600))
@@ -50,18 +41,11 @@ if [[ "$total_duration_ms" -gt 0 ]]; then
     session_time="${session_minutes}m${session_secs}s"
   fi
 else
+  # Fallback: try to get session start from transcript file
   transcript_path=$(echo "$input" | jq -r '.transcript_path // ""')
   if [[ -n "$transcript_path" && -f "$transcript_path" ]]; then
-    file_birth=0
-    if [[ "$PLATFORM" == "macos" ]]; then
-      file_birth=$(stat -f %B "$transcript_path" 2>/dev/null || echo "0")
-    else
-      file_birth=$(stat -c %W "$transcript_path" 2>/dev/null || echo "0")
-      # %W returns 0 or - if birth time unavailable, fall back to mtime
-      if [[ "$file_birth" == "0" || "$file_birth" == "-" ]]; then
-        file_birth=$(stat -c %Y "$transcript_path" 2>/dev/null || echo "0")
-      fi
-    fi
+    # Get file creation time (macOS)
+    file_birth=$(stat -f %B "$transcript_path" 2>/dev/null || echo "0")
     if [[ "$file_birth" -gt 0 ]]; then
       current_epoch=$(date +%s)
       session_seconds=$((current_epoch - file_birth))
@@ -80,14 +64,15 @@ else
   fi
 fi
 
-# --- Current time ---
+# Get current time
 current_time=$(date +"%H:%M:%S")
 
-# --- Git info ---
+# Get git information (skip locks for safety)
 git_info=""
 if git -C "$cwd" rev-parse --git-dir > /dev/null 2>&1; then
   branch=$(git -C "$cwd" --no-optional-locks branch --show-current 2>/dev/null || echo "detached")
 
+  # Get git status counts
   git_status=""
   if [[ -n "$branch" ]]; then
     modified=$(git -C "$cwd" --no-optional-locks diff --name-only 2>/dev/null | wc -l | tr -d ' ')
@@ -109,15 +94,19 @@ else
   git_info="(not a git repo)"
 fi
 
-# --- Context tokens ---
+# Calculate current context tokens (input + output + cache)
 current_tokens=$((current_input + current_output + cache_creation + cache_read))
+
+# Use provided used_percentage for accuracy (it accounts for internal calculations)
 context_pct=$(printf "%.0f" "$used_percentage" 2>/dev/null || echo "0")
 
+# Function to format tokens as "Xk" (rounded up)
 format_tokens_k() {
   local tokens=$1
   if [[ "$tokens" -le 0 ]]; then
     echo "0k"
   else
+    # Round up: (tokens + 999) / 1000
     local k=$(( (tokens + 999) / 1000 ))
     echo "${k}k"
   fi
@@ -126,25 +115,19 @@ format_tokens_k() {
 current_tokens_k=$(format_tokens_k "$current_tokens")
 context_window_k=$(format_tokens_k "$context_window")
 
-# --- ISO 8601 countdown ---
+# Convert ISO 8601 timestamp to countdown string (e.g., "1h 30m", "45m")
 format_reset_countdown() {
   local reset_iso="$1"
   if [[ -z "$reset_iso" || "$reset_iso" == "null" ]]; then
     echo ""
     return
   fi
+  # Parse ISO date to epoch - API returns UTC timestamps
   local cleaned="${reset_iso%%.*}"
   cleaned="${cleaned%Z}"
   cleaned="${cleaned%%+*}"
   local reset_epoch
-
-  if [[ "$PLATFORM" == "macos" ]]; then
-    reset_epoch=$(TZ=UTC date -jf "%Y-%m-%dT%H:%M:%S" "$cleaned" +%s 2>/dev/null)
-  else
-    # GNU date (Linux, Git Bash with GNU coreutils)
-    reset_epoch=$(TZ=UTC date -d "${cleaned}" +%s 2>/dev/null)
-  fi
-
+  reset_epoch=$(TZ=UTC date -jf "%Y-%m-%dT%H:%M:%S" "$cleaned" +%s 2>/dev/null)
   if [[ -z "$reset_epoch" || "$reset_epoch" -le 0 ]]; then
     echo ""
     return
@@ -168,74 +151,102 @@ format_reset_countdown() {
   fi
 }
 
-# --- Usage API ---
+# Fetch usage limits from Anthropic API with caching
+USAGE_CACHE_DIR="/tmp/claude"
+USAGE_CACHE_FILE="${USAGE_CACHE_DIR}/statusline-usage-cache.json"
+USAGE_CACHE_TTL=300  # 5 minutes
+
 usage_5hr="5hr: N/A"
 usage_weekly="weekly: N/A"
 
-get_access_token() {
-  local token=""
-  if [[ "$PLATFORM" == "macos" ]]; then
-    # macOS keychain
-    if command -v security &> /dev/null; then
-      local creds_hex
-      creds_hex=$(security find-generic-password -s "Claude Code-credentials" -a "$USER" -w 2>/dev/null)
-      if [[ -n "$creds_hex" ]]; then
-        local creds_decoded
-        creds_decoded=$(echo -n "$creds_hex" | xxd -r -p 2>/dev/null)
-        token=$(echo "$creds_decoded" | grep -oE 'sk-ant-[A-Za-z0-9_-]+' | head -1)
-      fi
-    fi
-  else
-    # Linux / Windows (Git Bash / WSL) - credentials file
-    local creds_file="$HOME/.claude/.credentials.json"
-    if [[ -f "$creds_file" ]]; then
-      token=$(jq -r '.claudeAiOauth.accessToken // empty' "$creds_file" 2>/dev/null)
-    fi
-  fi
-  echo "$token"
+# Check if cache is still fresh (returns 0 if valid)
+cache_is_fresh() {
+  [[ -f "$USAGE_CACHE_FILE" ]] || return 1
+  local cache_mtime
+  cache_mtime=$(stat -f %m "$USAGE_CACHE_FILE" 2>/dev/null || echo 0)
+  local now
+  now=$(date +%s)
+  local age=$(( now - cache_mtime ))
+  [[ "$age" -lt "$USAGE_CACHE_TTL" ]]
 }
 
-if command -v curl &> /dev/null; then
-  access_token=$(get_access_token)
-  if [[ -n "$access_token" ]]; then
-    usage_json=$(curl -s --max-time 2 \
-      -H "Authorization: Bearer $access_token" \
-      -H "Accept: application/json" \
-      -H "Content-Type: application/json" \
-      -H "anthropic-beta: oauth-2025-04-20" \
-      -H "User-Agent: claude-code-statusline-alansauce/0.1.0" \
-      "https://api.anthropic.com/api/oauth/usage" 2>/dev/null)
-    if [[ -n "$usage_json" ]]; then
-      five_hr_util=$(echo "$usage_json" | jq -r '.five_hour.utilization // empty' 2>/dev/null)
-      if [[ -n "$five_hr_util" && "$five_hr_util" != "null" ]]; then
-        five_hr_pct=$(printf "%.0f" "$five_hr_util" 2>/dev/null)
-        five_hr_reset_iso=$(echo "$usage_json" | jq -r '.five_hour.resets_at // empty' 2>/dev/null)
-        five_hr_countdown=$(format_reset_countdown "$five_hr_reset_iso")
-        if [[ -n "$five_hr_countdown" ]]; then
-          usage_5hr="5hr: ${five_hr_pct:-0}% (resets ${five_hr_countdown})"
-        else
-          usage_5hr="5hr: ${five_hr_pct:-0}%"
-        fi
-      fi
-      weekly_util=$(echo "$usage_json" | jq -r '.seven_day.utilization // empty' 2>/dev/null)
-      if [[ -n "$weekly_util" && "$weekly_util" != "null" ]]; then
-        weekly_pct=$(printf "%.0f" "$weekly_util" 2>/dev/null)
-        weekly_reset_iso=$(echo "$usage_json" | jq -r '.seven_day.resets_at // empty' 2>/dev/null)
-        weekly_countdown=$(format_reset_countdown "$weekly_reset_iso")
-        if [[ -n "$weekly_countdown" ]]; then
-          usage_weekly="weekly: ${weekly_pct:-0}% (resets ${weekly_countdown})"
-        else
-          usage_weekly="weekly: ${weekly_pct:-0}%"
-        fi
+# Parse usage JSON and set usage_5hr / usage_weekly variables
+parse_usage_json() {
+  local json="$1"
+  [[ -z "$json" ]] && return 1
+
+  local five_hr_util
+  five_hr_util=$(echo "$json" | jq -r '.five_hour.utilization // empty' 2>/dev/null)
+  if [[ -n "$five_hr_util" && "$five_hr_util" != "null" ]]; then
+    local five_hr_pct
+    five_hr_pct=$(printf "%.0f" "$five_hr_util" 2>/dev/null)
+    local five_hr_reset_iso
+    five_hr_reset_iso=$(echo "$json" | jq -r '.five_hour.resets_at // empty' 2>/dev/null)
+    local five_hr_countdown
+    five_hr_countdown=$(format_reset_countdown "$five_hr_reset_iso")
+    if [[ -n "$five_hr_countdown" ]]; then
+      usage_5hr="5hr: ${five_hr_pct:-0}% (resets ${five_hr_countdown})"
+    else
+      usage_5hr="5hr: ${five_hr_pct:-0}%"
+    fi
+  fi
+
+  local weekly_util
+  weekly_util=$(echo "$json" | jq -r '.seven_day.utilization // empty' 2>/dev/null)
+  if [[ -n "$weekly_util" && "$weekly_util" != "null" ]]; then
+    local weekly_pct
+    weekly_pct=$(printf "%.0f" "$weekly_util" 2>/dev/null)
+    local weekly_reset_iso
+    weekly_reset_iso=$(echo "$json" | jq -r '.seven_day.resets_at // empty' 2>/dev/null)
+    local weekly_countdown
+    weekly_countdown=$(format_reset_countdown "$weekly_reset_iso")
+    if [[ -n "$weekly_countdown" ]]; then
+      usage_weekly="weekly: ${weekly_pct:-0}% (resets ${weekly_countdown})"
+    else
+      usage_weekly="weekly: ${weekly_pct:-0}%"
+    fi
+  fi
+}
+
+# Try cached data first, fetch from API only if stale
+if cache_is_fresh; then
+  parse_usage_json "$(cat "$USAGE_CACHE_FILE" 2>/dev/null)"
+elif command -v curl &> /dev/null && command -v security &> /dev/null; then
+  creds_raw=$(security find-generic-password -s "Claude Code-credentials" -a "$USER" -w 2>/dev/null)
+  if [[ -n "$creds_raw" ]]; then
+    access_token=$(echo "$creds_raw" | jq -r '.claudeAiOauth.accessToken // empty' 2>/dev/null)
+    if [[ -n "$access_token" ]]; then
+      usage_json=$(curl -s --max-time 3 \
+        -H "Authorization: Bearer $access_token" \
+        -H "Accept: application/json" \
+        -H "Content-Type: application/json" \
+        -H "anthropic-beta: oauth-2025-04-20" \
+        "https://api.anthropic.com/api/oauth/usage" 2>/dev/null)
+
+      # Check if response is valid (has utilization data, not an error)
+      if echo "$usage_json" | jq -e '.five_hour.utilization' &>/dev/null; then
+        # Atomic write: mktemp + mv
+        mkdir -p "$USAGE_CACHE_DIR"
+        tmp_file=$(mktemp "${USAGE_CACHE_DIR}/usage.XXXXXX")
+        echo "$usage_json" > "$tmp_file"
+        mv -f "$tmp_file" "$USAGE_CACHE_FILE"
+        parse_usage_json "$usage_json"
+      elif [[ -f "$USAGE_CACHE_FILE" ]]; then
+        # API failed (429, timeout, etc.) - fall back to stale cache
+        parse_usage_json "$(cat "$USAGE_CACHE_FILE" 2>/dev/null)"
+        # Append "(stale)" indicator if data is old
+        usage_5hr="${usage_5hr} [cached]"
+        usage_weekly="${usage_weekly} [cached]"
       fi
     fi
   fi
 fi
 
-# --- ANSI colors ---
+# ANSI color codes
 RESET='\033[0m'
 BOLD='\033[1m'
 DIM='\033[2m'
+# Foreground
 RED='\033[31m'
 GREEN='\033[32m'
 YELLOW='\033[33m'
@@ -243,13 +254,14 @@ BLUE='\033[34m'
 MAGENTA='\033[35m'
 CYAN='\033[36m'
 WHITE='\033[37m'
+# Bright variants
 BR_GREEN='\033[92m'
 BR_CYAN='\033[96m'
 BR_YELLOW='\033[93m'
 BR_MAGENTA='\033[95m'
 BR_BLUE='\033[94m'
 
-# --- Context color ---
+# Format context percentage with color based on usage
 if (( $(echo "$context_pct >= 80" | bc -l 2>/dev/null || echo 0) )); then
   ctx_color="${BOLD}${RED}"
 elif (( $(echo "$context_pct >= 50" | bc -l 2>/dev/null || echo 0) )); then
@@ -258,9 +270,10 @@ else
   ctx_color="${BR_GREEN}"
 fi
 
+# Separators
 SEP="${DIM}|${RESET}"
 
-# --- Config counts ---
+# Count CLAUDE.md files (user + project scope)
 claude_md_count=0
 [[ -f "$HOME/.claude/CLAUDE.md" ]] && ((claude_md_count++))
 if [[ -n "$cwd" ]]; then
@@ -270,6 +283,7 @@ if [[ -n "$cwd" ]]; then
   [[ -f "$cwd/.claude/CLAUDE.local.md" ]] && ((claude_md_count++))
 fi
 
+# Count rules (.md files in .claude/rules/ directories)
 rules_count=0
 if [[ -d "$HOME/.claude/rules" ]]; then
   rules_count=$(find "$HOME/.claude/rules" -name "*.md" -type f 2>/dev/null | wc -l | tr -d ' ')
@@ -279,16 +293,39 @@ if [[ -n "$cwd" && -d "$cwd/.claude/rules" ]]; then
   rules_count=$((rules_count + project_rules))
 fi
 
-mcp_count=0
-if [[ -f "$HOME/.claude/settings.json" ]]; then
-  user_mcps=$(jq -r '.mcpServers // {} | keys | length' "$HOME/.claude/settings.json" 2>/dev/null || echo 0)
-  mcp_count=$((mcp_count + user_mcps))
+# Count MCP servers across valid config locations, subtract disabled ones
+# Official locations per https://code.claude.com/docs/en/mcp:
+#   User/local scope: ~/.claude.json (mcpServers + disabledMcpServers)
+#   Project scope: $cwd/.mcp.json (disabled via $cwd/.claude/settings.local.json disabledMcpjsonServers)
+
+_mcp_names() { [[ -f "$1" ]] && jq -r '.mcpServers // {} | keys[]' "$1" 2>/dev/null; }
+_disabled() { [[ -f "$1" ]] && jq -r ".$2 // [] | .[]" "$1" 2>/dev/null; }
+_count_lines() { local c; c=$(echo "$1" | grep -c . 2>/dev/null) || true; echo "${c:-0}"; }
+
+# User-scope: ~/.claude.json servers minus disabled
+user_mcp_all=$( _mcp_names "$HOME/.claude.json" | sort -u | grep . ) || true
+user_mcp_disabled=$( _disabled "$HOME/.claude.json" "disabledMcpServers" | sort -u | grep . ) || true
+if [[ -n "$user_mcp_disabled" && -n "$user_mcp_all" ]]; then
+  user_mcp_enabled=$(comm -23 <(echo "$user_mcp_all") <(echo "$user_mcp_disabled"))
+else
+  user_mcp_enabled="$user_mcp_all"
 fi
-if [[ -n "$cwd" && -f "$cwd/.mcp.json" ]]; then
-  proj_mcps=$(jq -r '.mcpServers // {} | keys | length' "$cwd/.mcp.json" 2>/dev/null || echo 0)
-  mcp_count=$((mcp_count + proj_mcps))
+user_mcp_count=$(_count_lines "$user_mcp_enabled")
+
+# Project-scope: $cwd/.mcp.json servers minus disabled
+proj_mcp_count=0
+if [[ -n "$cwd" ]]; then
+  proj_mcp_json=$( _mcp_names "$cwd/.mcp.json" | sort -u | grep . ) || true
+  proj_mcp_json_disabled=$( _disabled "$cwd/.claude/settings.local.json" "disabledMcpjsonServers" | sort -u | grep . ) || true
+  if [[ -n "$proj_mcp_json_disabled" && -n "$proj_mcp_json" ]]; then
+    proj_mcp_json=$(comm -23 <(echo "$proj_mcp_json") <(echo "$proj_mcp_json_disabled"))
+  fi
+  proj_mcp_count=$(_count_lines "$proj_mcp_json")
 fi
 
+mcp_count=$((user_mcp_count + proj_mcp_count))
+
+# Count hooks (from settings.json at user and project scope)
 hooks_count=0
 if [[ -f "$HOME/.claude/settings.json" ]]; then
   user_hooks=$(jq -r '.hooks // {} | keys | length' "$HOME/.claude/settings.json" 2>/dev/null || echo 0)
