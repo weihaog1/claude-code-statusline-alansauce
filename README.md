@@ -1,78 +1,65 @@
 # claude-code-statusline-alansauce
 
-A two-line statusline plugin for Claude Code that shows everything you need at a glance.
+An adaptive statusline for Claude Code that shows everything you need at a glance. Renders 2 lines on wide terminals, 4 lines on narrow ones.
 
-![statusline screenshot](image.png)
+![statusline screenshot](screenshot.png)
 
 ## What it shows
-
-The statusline renders two lines below your Claude Code input. Here is a breakdown of every component:
 
 ### Line 1 - Identity, Context, and Config
 
 ```
-alanguo:/Users/alanguo/Codin/Tools [Opus 4.6] ctx:29% 60k/200k | 1 CLAUDE.md | 3 Rules | 0 MCPs | 1 Hooks
+alan:~/Codin/Tools/claude-code-statusline-alansauce [Opus 4.6 (1M context)] ctx:5% 48k/1000k
 ```
 
 | Component | Example | Description |
 |-----------|---------|-------------|
-| **User** | `alanguo` | Your system username, pulled from `$USER`. Displayed in bold cyan. |
-| **Working directory** | `:/Users/alanguo/Codin/Tools` | The full path of the project Claude Code is operating in. |
-| **Model** | `[Opus 4.6]` | The active Claude model for the current session (e.g., Opus 4.6, Sonnet 4.6, Haiku 4.5). Displayed in yellow brackets. |
-| **Context usage %** | `ctx:29%` | How much of the context window has been consumed. Color-coded: green (<50%), yellow (50-79%), red (80%+). Uses the native `used_percentage` value from Claude Code for accuracy. |
-| **Context tokens** | `60k/200k` | Current token count vs. total context window size. Tokens include input, output, cache creation, and cache read tokens combined. Values are rounded up to the nearest thousand. |
-| **CLAUDE.md count** | `1 CLAUDE.md` | Number of CLAUDE.md files detected across all scopes: `~/.claude/CLAUDE.md` (global), `./CLAUDE.md`, `./CLAUDE.local.md`, `./.claude/CLAUDE.md`, `./.claude/CLAUDE.local.md` (project). |
-| **Rules count** | `3 Rules` | Total number of `.md` files in `~/.claude/rules/` (global) and `./.claude/rules/` (project). These are the rule files Claude Code loads into context. |
-| **MCPs count** | `0 MCPs` | Number of MCP servers configured. Counts keys in `mcpServers` from both `~/.claude/settings.json` (global) and `./.mcp.json` (project). |
-| **Hooks count** | `1 Hooks` | Number of hook event types configured. Counts keys in `hooks` from `~/.claude/settings.json` (global), `./.claude/settings.json` (project), and `./.claude/settings.local.json` (local). |
+| **User** | `alan` | System username from `$USER`. Bold cyan. |
+| **Working directory** | `~/Codin/Tools/...` | Project path with `$HOME` abbreviated to `~`. |
+| **Model** | `[Opus 4.6 (1M context)]` | Active Claude model. Yellow brackets. |
+| **Context usage %** | `ctx:5%` | Context window consumed. Green (<50%), yellow (50-79%), bold red (80%+). |
+| **Context tokens** | `48k/1000k` | Current tokens vs. window size. Includes input, output, cache creation, and cache read. Rounded up to nearest thousand. |
+
+On wide terminals, config counts appear on line 1. On narrow terminals they get their own line:
+
+| Component | Example | Description |
+|-----------|---------|-------------|
+| **CLAUDE.md count** | `1 CLAUDE.md` | Files detected across all scopes: `~/.claude/CLAUDE.md`, `./CLAUDE.md`, `./CLAUDE.local.md`, `./.claude/CLAUDE.md`, `./.claude/CLAUDE.local.md`. |
+| **Rules count** | `4 Rules` | Total `.md` files in `~/.claude/rules/` (global) and `./.claude/rules/` (project). |
+| **MCPs count** | `2 MCPs` | Enabled MCP servers. Counts keys in `mcpServers` from `~/.claude.json` (user) and `./.mcp.json` (project), minus any listed in `disabledMcpServers` or `disabledMcpjsonServers`. |
+| **Hooks count** | `1 Hooks` | Hook event types from `~/.claude/settings.json`, `./.claude/settings.json`, and `./.claude/settings.local.json`. |
 
 ### Line 2 - Usage Limits, Session, and Git
 
 ```
-5hr: 34% (resets 3h 14m) | weekly: 31% (resets 4d 22h) | Session:0m0s | (main) [Edited:36]
+5hr: 11% (resets 2h 52m) | weekly: 67% (resets 1d 6h) | Session:2m34s | (main)
 ```
 
 | Component | Example | Description |
 |-----------|---------|-------------|
-| **5-hour usage** | `5hr: 34% (resets 3h 14m)` | Your current 5-hour rolling rate limit utilization as a percentage. Fetched live from the Anthropic OAuth API (`/api/oauth/usage`). The countdown shows time until this window resets. Displayed in blue. Shows "N/A" for API key users. |
-| **Weekly usage** | `weekly: 31% (resets 4d 22h)` | Your 7-day rolling rate limit utilization. Same API source as above. The countdown shows days and hours until reset. Displayed in magenta. Shows "N/A" for API key users. |
-| **Session duration** | `Session:0m0s` | How long the current Claude Code session has been running. Uses `total_duration_ms` from Claude Code's stdin data when available. Falls back to calculating elapsed time from the transcript file's creation timestamp. Format: `Xh Ym` for sessions over an hour, `XmYs` for shorter sessions. Displayed in green. |
-| **Git branch** | `(main)` | The current git branch name. Shows "detached" if in detached HEAD state, or "(not a git repo)" if the working directory is not a git repository. Displayed in yellow. |
-| **Git file status** | `[Committed:2,Staged:5,Edited:36]` | A bracketed summary of file changes in the working tree. Up to three categories are shown, separated by commas. Only categories with a non-zero count appear. If all counts are zero, the brackets are hidden entirely. All git commands use `--no-optional-locks` to avoid interfering with other git processes. |
+| **5-hour usage** | `5hr: 11% (resets 2h 52m)` | Rolling 5-hour rate limit utilization from the Anthropic OAuth API. Blue. Shows "N/A" for API key users. |
+| **Weekly usage** | `weekly: 67% (resets 1d 6h)` | Rolling 7-day rate limit utilization. Magenta. Shows "N/A" for API key users. |
+| **Session duration** | `Session:2m34s` | Time since session start. Uses `total_duration_ms` when available, falls back to transcript file birth time. Green. |
+| **Git branch** | `(main)` | Current branch, "detached", or "(not a git repo)". Yellow. |
+| **Git file status** | `[Committed:2,Staged:5,Edited:36]` | Bracketed file change summary. Only non-zero categories appear. Hidden when clean. |
 
-**Git status categories explained:**
+**Git status categories:**
 
-| Label | Git command | What it means |
-|-------|------------|---------------|
-| `Committed:N` | `git diff --cached --name-only` | Files staged in the index, ready to be included in the next commit. These have been `git add`-ed. |
-| `Staged:N` | `git diff --name-only` | Tracked files that have been modified in the working tree but not yet staged with `git add`. |
-| `Edited:N` | `git ls-files --others --exclude-standard` | New files in the working directory that are not tracked by git and not ignored by `.gitignore`. |
+| Label | What it means |
+|-------|---------------|
+| `Committed:N` | Files staged in the index (`git diff --cached`) |
+| `Staged:N` | Tracked files modified but not staged (`git diff`) |
+| `Edited:N` | Untracked files not in `.gitignore` (`git ls-files --others`) |
 
-### Color Coding
+### Adaptive Layout
 
-The statusline uses ANSI colors to make scanning fast:
+The statusline measures its content against terminal width. When everything fits, it renders 2 lines. When the terminal is narrow, it expands to 4 lines to avoid truncation.
 
-| Color | Used for |
-|-------|----------|
-| Bold cyan | Username |
-| Cyan | Working directory |
-| Yellow | Model name, git branch |
-| Green | Context usage under 50%, session duration |
-| Yellow | Context usage 50-79% |
-| Bold red | Context usage 80%+ (warning) |
-| Blue | 5-hour usage |
-| Magenta | Weekly usage |
-| Dim | Separators and config count labels |
+### API Caching
+
+Usage API responses are cached in `/tmp/claude/statusline-usage-cache.json` with a 5-minute TTL. Writes are atomic (mktemp + mv). If the API fails (429, timeout), the statusline falls back to stale cache with a `[cached]` indicator.
 
 ## Installation
-
-### Via Claude Code Plugin Marketplace
-
-```
-/plugin marketplace add weihaog1/claude-code-statusline-alansauce
-/plugin install claude-code-statusline-alansauce
-/claude-code-statusline-alansauce:setup
-```
 
 ### Manual Installation
 
@@ -97,9 +84,10 @@ The statusline uses ANSI colors to make scanning fast:
 ## Dependencies
 
 - `bash` (4.0+)
-- `jq` - JSON processor
-- `curl` - for API usage fetching
-- `git` - for branch/status display
+- `jq` - JSON parsing
+- `curl` - usage API
+- `git` - branch/status display
+- `bc` - context percentage color thresholds
 
 ### Installing jq
 
@@ -109,21 +97,10 @@ The statusline uses ANSI colors to make scanning fast:
 | Debian/Ubuntu | `sudo apt install jq` |
 | Fedora | `sudo dnf install jq` |
 | Arch | `sudo pacman -S jq` |
-| Windows (Chocolatey) | `choco install jq` |
-| Windows (Scoop) | `scoop install jq` |
 
 ## Platform Support
 
-| Platform | Credentials Source | Status |
-|----------|-------------------|--------|
-| macOS | Keychain (`security` command) | Supported |
-| Linux | `~/.claude/.credentials.json` | Supported |
-| WSL | `~/.claude/.credentials.json` | Supported |
-| Git Bash (Windows) | `~/.claude/.credentials.json` | Supported |
-
-## API Usage Display
-
-The statusline fetches rate limit data from the Anthropic API for Pro/Max/Team subscribers. This requires OAuth credentials (automatic if you're logged in via `claude` CLI). API key users will see "N/A" for usage fields.
+Currently macOS-only. Credentials are read from the macOS Keychain via the `security` command.
 
 ## License
 
